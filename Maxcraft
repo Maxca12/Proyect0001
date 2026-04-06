@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Maxcraft - Daylight Update</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #222; font-family: 'Courier New', monospace; }
+        #menu {
+            position: fixed; inset: 0; background: #111;
+            display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100;
+            border: 10px solid #4aa02c;
+        }
+        h1 { color: #4aa02c; font-size: 80px; text-shadow: 4px 4px #000; margin-bottom: 10px; }
+        .btn { padding: 15px 30px; font-size: 20px; cursor: pointer; background: #4aa02c; color: white; border: none; margin: 10px; font-family: inherit; }
+        .btn:hover { background: #5bc236; }
+        #world-list { background: #000; padding: 20px; width: 320px; max-height: 250px; overflow-y: auto; color: white; border: 2px solid #444; }
+        .world-item { padding: 8px; border-bottom: 1px solid #333; cursor: pointer; display: flex; justify-content: space-between; }
+        .world-item:hover { color: #4aa02c; }
+
+        #game-ui { display: none; }
+        #crosshair { position: fixed; top: 50%; left: 50%; width: 14px; height: 14px; border: 2px solid white; transform: translate(-50%, -50%); pointer-events: none; z-index: 10; }
+        #inventory { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; gap: 5px; background: rgba(0,0,0,0.8); padding: 8px; border: 2px solid #555; }
+        .slot { width: 40px; height: 40px; border: 2px solid #444; display: flex; align-items: center; justify-content: center; color: white; font-size: 11px; font-weight: bold; }
+        .slot.active { border-color: #fff; box-shadow: 0 0 15px #fff; transform: scale(1.1); background: rgba(255,255,255,0.2) !important; }
+        #status-info { position: fixed; top: 10px; left: 10px; color: white; background: rgba(0,0,0,0.5); padding: 5px; font-size: 12px; }
+    </style>
+</head>
+<body>
+
+    <div id="menu">
+        <h1>MAXCRAFT</h1>
+        <button class="btn" onclick="createNewWorld()">NUEVO MUNDO</button>
+        <div id="world-list"><div id="worlds-container"></div></div>
+    </div>
+
+    <div id="game-ui">
+        <div id="status-info">V: Vuelo (OFF) | L: Linterna (OFF) | 9: Antorcha</div>
+        <div id="crosshair"></div>
+        <div id="inventory">
+            <div id="s1" class="slot active" style="background: #4aa02c;">1</div>
+            <div id="s2" class="slot" style="background: #8b4513;">2</div>
+            <div id="s3" class="slot" style="background: #808080;">3</div>
+            <div id="s4" class="slot" style="background: #a52a2a;">4</div>
+            <div id="s5" class="slot" style="background: #5d4037;">5</div>
+            <div id="s6" class="slot" style="background: #2e7d32;">6</div>
+            <div id="s7" class="slot" style="background: #311b92;">7</div>
+            <div id="s8" class="slot" style="background: #add8e6;">8</div>
+            <div id="s9" class="slot" style="background: #ffaa00;">9 (A)</div>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'https://cdn.skypack.dev/three@0.136.0';
+        import { PointerLockControls } from 'https://cdn.skypack.dev/three@0.136.0/examples/jsm/controls/PointerLockControls.js';
+
+        let scene, camera, renderer, controls, blocks = [];
+        let worldName = "";
+        let flashlight, isFlying = false;
+        const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+       
+        const mats = {
+            1: new THREE.MeshLambertMaterial({ color: 0x4aa02c }),
+            2: new THREE.MeshLambertMaterial({ color: 0x8b4513 }),
+            3: new THREE.MeshLambertMaterial({ color: 0x808080 }),
+            4: new THREE.MeshLambertMaterial({ color: 0xa52a2a }),
+            5: new THREE.MeshLambertMaterial({ color: 0x5d4037 }),
+            6: new THREE.MeshLambertMaterial({ color: 0x2e7d32 }),
+            7: new THREE.MeshLambertMaterial({ color: 0x311b92 }),
+            8: new THREE.MeshLambertMaterial({ color: 0xadd8e6, transparent: true, opacity: 0.6 }),
+            9: new THREE.MeshLambertMaterial({ color: 0xffaa00, emissive: 0xffaa00 })
+        };
+
+        window.createNewWorld = () => {
+            const n = prompt("Nombre de tu mundo:");
+            if(n) start(n, true);
+        };
+
+        function start(name, isNew) {
+            worldName = name;
+            document.getElementById('menu').style.display = 'none';
+            document.getElementById('game-ui').style.display = 'block';
+
+            scene = new THREE.Scene();
+            // CIELO DE DÍA (AZUL CLARO)
+            scene.background = new THREE.Color(0x87CEEB);
+           
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            controls = new PointerLockControls(camera, document.body);
+            document.body.addEventListener('click', () => controls.lock());
+
+            // ILUMINACIÓN DE DÍA
+            scene.add(new THREE.AmbientLight(0xffffff, 0.5)); // Luz ambiental clara
+            const sun = new THREE.DirectionalLight(0xffffff, 0.8); // Sol blanco potente
+            sun.position.set(10, 20, 10); // Sol en posición alta
+            scene.add(sun);
+
+            flashlight = new THREE.SpotLight(0xffffff, 0, 20, Math.PI/6, 0.5);
+            camera.add(flashlight);
+            flashlight.target = new THREE.Object3D();
+            camera.add(flashlight.target);
+            flashlight.target.position.set(0, 0, -1);
+            scene.add(camera);
+
+            if(isNew) {
+                for(let x=-10; x<10; x++) for(let z=-10; z<10; z++) createBlock(x, -1, z, 1);
+            } else {
+                const data = JSON.parse(localStorage.getItem('maxcraft_'+name));
+                if(data) data.forEach(b => createBlock(b.x, b.y, b.z, b.t));
+            }
+
+            loop();
+        }
+
+        function createBlock(x, y, z, t) {
+            const b = new THREE.Mesh(boxGeo, mats[t]);
+            b.position.set(Math.round(x), Math.round(y), Math.round(z));
+            b.userData.type = t;
+
+            if(t == 9) {
+                const light = new THREE.PointLight(0xffaa00, 1.8, 12);
+                light.position.set(0, 0, 0);
+                b.add(light);
+            }
+
+            scene.add(b);
+            blocks.push(b);
+        }
+
+        function save() {
+            const data = blocks.map(b => ({x: b.position.x, y: b.position.y, z: b.position.z, t: b.userData.type}));
+            localStorage.setItem('maxcraft_'+worldName, JSON.stringify(data));
+            const worlds = JSON.parse(localStorage.getItem('maxcraft_list') || "[]");
+            if(!worlds.includes(worldName)) { worlds.push(worldName); localStorage.setItem('maxcraft_list', JSON.stringify(worlds)); }
+        }
+
+        let moveF=0, moveB=0, moveL=0, moveR=0, moveU=0, moveD=0, canJump=false;
+        let vel = new THREE.Vector3(), sel = 1;
+
+        document.onkeydown = (e) => {
+            if(e.code === 'KeyW') moveF = 1;
+            if(e.code === 'KeyS') moveB = 1;
+            if(e.code === 'KeyA') moveL = 1;
+            if(e.code === 'KeyD') moveR = 1;
+            if(e.code === 'Space') { if(isFlying) moveU = 1; else if(canJump) { vel.y = 10; canJump = false; } }
+            if(e.code === 'ShiftLeft' && isFlying) moveD = 1;
+            if(e.code === 'KeyL') { flashlight.intensity = flashlight.intensity === 0 ? 2 : 0; updateStatus(); }
+            if(e.code === 'KeyV') { isFlying = !isFlying; vel.y = 0; updateStatus(); }
+
+            if(e.code.includes('Digit')) {
+                const num = parseInt(e.code.replace('Digit',''));
+                if(mats[num]) {
+                    sel = num;
+                    document.querySelectorAll('.slot').forEach(s => s.classList.remove('active'));
+                    document.getElementById('s'+sel).classList.add('active');
+                }
+            }
+        };
+
+        document.onkeyup = (e) => {
+            if(e.code === 'KeyW') moveF = 0; if(e.code === 'KeyS') moveB = 0;
+            if(e.code === 'KeyA') moveL = 0; if(e.code === 'KeyD') moveR = 0;
+            if(e.code === 'Space') moveU = 0; if(e.code === 'ShiftLeft') moveD = 0;
+        };
+
+        function updateStatus() {
+            document.getElementById('status-info').innerText = `V: Vuelo (${isFlying?'ON':'OFF'}) | L: Linterna (${flashlight.intensity>0?'ON':'OFF'}) | Item: ${sel}`;
+        }
+
+        window.onmousedown = (e) => {
+            if(!controls.isLocked) return;
+            const ray = new THREE.Raycaster();
+            ray.setFromCamera(new THREE.Vector2(0,0), camera);
+            const hits = ray.intersectObjects(blocks);
+            if(hits.length > 0) {
+                const h = hits[0];
+                if(e.shiftKey) {
+                    scene.remove(h.object);
+                    blocks.splice(blocks.indexOf(h.object), 1);
+                } else {
+                    const p = h.object.position.clone().add(h.face.normal);
+                    createBlock(p.x, p.y, p.z, sel);
+                }
+                save();
+            }
+        };
+
+        const clock = new THREE.Clock();
+        const rayCol = new THREE.Raycaster();
+
+        function loop() {
+            requestAnimationFrame(loop);
+            const delta = clock.getDelta();
+            if(controls.isLocked) {
+                const oldPos = camera.position.clone();
+                vel.x -= vel.x * 10 * delta;
+                vel.z -= vel.z * 10 * delta;
+
+                if(!isFlying) vel.y -= 30 * delta;
+                else {
+                    vel.y -= vel.y * 10 * delta;
+                    if(moveU) vel.y += 50 * delta;
+                    if(moveD) vel.y -= 50 * delta;
+                }
+
+                if(moveF) vel.z -= 80 * delta; if(moveB) vel.z += 80 * delta;
+                if(moveL) vel.x += 80 * delta; if(moveR) vel.x -= 80 * delta;
+
+                controls.moveRight(-vel.x * delta);
+                controls.moveForward(-vel.z * delta);
+               
+                let dir = new THREE.Vector3();
+                camera.getWorldDirection(dir).setY(0).normalize();
+                rayCol.set(camera.position, dir);
+                if(rayCol.intersectObjects(blocks).length > 0 && rayCol.intersectObjects(blocks)[0].distance < 0.7) {
+                    camera.position.x = oldPos.x;
+                    camera.position.z = oldPos.z;
+                }
+
+                camera.position.y += vel.y * delta;
+
+                if(!isFlying) {
+                    rayCol.set(camera.position, new THREE.Vector3(0, -1, 0));
+                    const grounds = rayCol.intersectObjects(blocks);
+                    if(grounds.length > 0 && grounds[0].distance < 1.6) {
+                        vel.y = 0;
+                        camera.position.y = grounds[0].point.y + 1.6;
+                        canJump = true;
+                    }
+                }
+            }
+            renderer.render(scene, camera);
+        }
+
+        const list = JSON.parse(localStorage.getItem('maxcraft_list') || "[]");
+        list.forEach(name => {
+            const d = document.createElement('div');
+            d.className = 'world-item';
+            d.innerHTML = `<span>${name}</span>`;
+            d.onclick = () => start(name, false);
+            document.getElementById('worlds-container').appendChild(d);
+        });
+    </script>
+</body>
+</html>
